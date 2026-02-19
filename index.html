@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>English Food Ninja - 10 Rounds</title>
+    <style>
+        body { margin: 0; overflow: hidden; background: #2c3e50; font-family: 'Arial', sans-serif; user-select: none; }
+        canvas { display: block; cursor: crosshair; }
+        #ui { position: absolute; top: 20px; left: 20px; color: white; font-size: 24px; pointer-events: none; line-height: 1.5; }
+        #start-msg { position: absolute; top: 50%; width: 100%; text-align: center; color: white; font-size: 32px; cursor: pointer; background: rgba(0,0,0,0.8); padding: 40px 0; z-index: 10; transform: translateY(-50%); }
+        #score, #round { color: #f1c40f; font-weight: bold; }
+    </style>
+</head>
+<body>
+
+<div id="ui">
+    Score: <span id="score">0</span><br>
+    Questions: <span id="round">0</span> / 10
+</div>
+<div id="start-msg">CLICK TO START THE EXAM<br><span style="font-size:20px">Listen and slice the right food!</span></div>
+<canvas id="gameCanvas"></canvas>
+
+<script>
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+const scoreElement = document.getElementById('score');
+const roundElement = document.getElementById('round');
+const startMsg = document.getElementById('start-msg');
+
+canvas.width = window.innerWidth;
+canvas.height = window.innerHeight;
+
+const foodItems = [
+    { name: 'CHICKEN', src: 'chicken.png' },
+    { name: 'FISH', src: 'fish.png' },
+    { name: 'ICE CREAM', src: 'ice cream.png' },
+    { name: 'ROAST BEEF', src: 'roast beef.png' },
+    { name: 'SOUP', src: 'soup.png' },
+    { name: 'SPAGHETTI', src: 'spaghetti.png' },
+    { name: 'STRING BEANS', src: 'string beans.png' }
+];
+
+let score = 0;
+let currentRound = 0;
+let currentTarget = "";
+let objects = [];
+let particles = [];
+let mousePath = [];
+const images = {};
+let gameActive = false;
+const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+
+function playSwooshSound() {
+    const oscillator = audioCtx.createOscillator();
+    const gainNode = audioCtx.createGain();
+    oscillator.type = 'sawtooth';
+    oscillator.frequency.setValueAtTime(440, audioCtx.currentTime);
+    oscillator.frequency.exponentialRampToValueAtTime(10, audioCtx.currentTime + 0.1);
+    gainNode.gain.setValueAtTime(0.1, audioCtx.currentTime);
+    gainNode.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.1);
+    oscillator.connect(gainNode);
+    gainNode.connect(audioCtx.destination);
+    oscillator.start();
+    oscillator.stop(audioCtx.currentTime + 0.1);
+}
+
+foodItems.forEach(item => {
+    const img = new Image();
+    img.src = item.src;
+    images[item.name] = img;
+});
+
+class Food {
+    constructor(forcedItem = null) {
+        const item = forcedItem || foodItems[Math.floor(Math.random() * foodItems.length)];
+        this.name = item.name;
+        this.img = images[item.name];
+        this.radius = 65;
+        this.x = Math.random() * (canvas.width - 150) + 75;
+        this.y = canvas.height + 100;
+        this.vx = (Math.random() - 0.5) * 7;
+        this.vy = -(Math.random() * 4 + 14);
+        this.gravity = 0.22;
+        this.rotation = 0;
+        this.rotationSpeed = (Math.random() - 0.5) * 0.15;
+        this.sliced = false;
+    }
+    update() {
+        this.x += this.vx; this.y += this.vy;
+        this.vy += this.gravity; this.rotation += this.rotationSpeed;
+    }
+    draw() {
+        if (this.sliced) return;
+        ctx.save();
+        ctx.translate(this.x, this.y);
+        ctx.rotate(this.rotation);
+        ctx.drawImage(this.img, -this.radius, -this.radius, this.radius * 2, this.radius * 2);
+        ctx.restore();
+    }
+}
+
+class HalfFood {
+    constructor(x, y, img, side, rotation) {
+        this.x = x; this.y = y; this.img = img; this.side = side;
+        this.rotation = rotation; this.vx = side === 0 ? -4 : 4;
+        this.vy = -3; this.gravity = 0.4; this.opacity = 1;
+    }
+    update() {
+        this.x += this.vx; this.y += this.vy;
+        this.vy += this.gravity; this.opacity -= 0.02;
+    }
+    draw() {
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, this.opacity);
+        ctx.translate(this.x, this.y);
+        ctx.rotate(this.rotation);
+        ctx.beginPath();
+        if(this.side === 0) ctx.rect(-150, -150, 150, 300);
+        else ctx.rect(0, -150, 150, 300);
+        ctx.clip();
+        ctx.drawImage(this.img, -65, -65, 130, 130);
+        ctx.restore();
+    }
+}
+
+function speak(text) {
+    window.speechSynthesis.cancel();
+    const msg = new SpeechSynthesisUtterance(text);
+    msg.lang = 'en-US';
+    msg.rate = 0.8;
+    window.speechSynthesis.speak(msg);
+}
+
+function nextRound() {
+    if (currentRound >= 10) {
+        gameActive = false;
+        startMsg.innerHTML = "FINISHED!<br>Final Score: " + score + "/100<br><span style='font-size:20px'>Click to restart</span>";
+        startMsg.style.display = 'block';
+        return;
+    }
+
+    currentRound++;
+    roundElement.innerText = currentRound;
+    
+    // 1. Choisir la cible
+    const targetItem = foodItems[Math.floor(Math.random() * foodItems.length)];
+    currentTarget = targetItem.name;
+    
+    // 2. Annoncer à l'oral
+    speak(currentTarget);
+
+    // 3. Préparer la vague (1 cible + 3 aléatoires)
+    objects = [];
+    objects.push(new Food(targetItem)); // On force la cible
+    for(let i=0; i<3; i++) {
+        objects.push(new Food());
+    }
+    
+    // Mélanger l'ordre de saut pour que la cible ne soit pas toujours la première
+    objects.sort(() => Math.random() - 0.5);
+}
+
+function checkSlice(x, y) {
+    objects.forEach(obj => {
+        if (!obj.sliced) {
+            const dist = Math.hypot(obj.x - x, obj.y - y);
+            if (dist < obj.radius) {
+                obj.sliced = true;
+                playSwooshSound();
+                particles.push(new HalfFood(obj.x, obj.y, obj.img, 0, obj.rotation));
+                particles.push(new HalfFood(obj.x, obj.y, obj.img, 1, obj.rotation));
+
+                if (obj.name === currentTarget) {
+                    score += 10;
+                    scoreElement.innerText = score;
+                }
+            }
+        }
+    });
+}
+
+function animate() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    
+    if (mousePath.length > 1) {
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.7)";
+        ctx.lineWidth = 6;
+        ctx.beginPath();
+        ctx.moveTo(mousePath[0].x, mousePath[0].y);
+        for(let i=1; i<mousePath.length; i++) ctx.lineTo(mousePath[i].x, mousePath[i].y);
+        ctx.stroke();
+    }
+
+    objects.forEach((obj) => {
+        obj.update();
+        obj.draw();
+    });
+
+    particles.forEach((p, index) => {
+        p.update();
+        p.draw();
+        if (p.opacity <= 0) particles.splice(index, 1);
+    });
+
+    // Passer au round suivant quand tout est tombé ou tranché
+    const allOut = objects.every(obj => obj.y > canvas.height + 150 || obj.sliced);
+    if (gameActive && allOut && particles.length === 0) {
+        setTimeout(nextRound, 800);
+        objects = []; // Vide pour éviter de boucler
+    }
+
+    requestAnimationFrame(animate);
+}
+
+canvas.addEventListener('mousemove', (e) => {
+    mousePath.push({x: e.clientX, y: e.clientY});
+    if (mousePath.length > 8) mousePath.shift();
+    checkSlice(e.clientX, e.clientY);
+});
+
+canvas.addEventListener('touchmove', (e) => {
+    const touch = e.touches[0];
+    mousePath.push({x: touch.clientX, y: touch.clientY});
+    if (mousePath.length > 8) mousePath.shift();
+    checkSlice(touch.clientX, touch.clientY);
+    e.preventDefault();
+}, {passive: false});
+
+startMsg.addEventListener('click', () => {
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+    startMsg.style.display = 'none';
+    score = 0;
+    currentRound = 0;
+    scoreElement.innerText = "0";
+    gameActive = true;
+    nextRound();
+    animate();
+});
+</script>
+</body>
+</html>
