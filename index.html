@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <title>English Food Ninja - 10 Rounds</title>
+    <title>English Food Ninja - 10 Rounds Fixed</title>
     <style>
         body { margin: 0; overflow: hidden; background: #2c3e50; font-family: 'Arial', sans-serif; user-select: none; }
         canvas { display: block; cursor: crosshair; }
@@ -48,6 +48,7 @@ let particles = [];
 let mousePath = [];
 const images = {};
 let gameActive = false;
+let roundInProgress = false;
 const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
 
 function playSwooshSound() {
@@ -141,22 +142,18 @@ function nextRound() {
 
     currentRound++;
     roundElement.innerText = currentRound;
+    roundInProgress = true;
     
-    // 1. Choisir la cible
     const targetItem = foodItems[Math.floor(Math.random() * foodItems.length)];
     currentTarget = targetItem.name;
     
-    // 2. Annoncer à l'oral
     speak(currentTarget);
 
-    // 3. Préparer la vague (1 cible + 3 aléatoires)
     objects = [];
-    objects.push(new Food(targetItem)); // On force la cible
+    objects.push(new Food(targetItem));
     for(let i=0; i<3; i++) {
         objects.push(new Food());
     }
-    
-    // Mélanger l'ordre de saut pour que la cible ne soit pas toujours la première
     objects.sort(() => Math.random() - 0.5);
 }
 
@@ -202,11 +199,14 @@ function animate() {
         if (p.opacity <= 0) particles.splice(index, 1);
     });
 
-    // Passer au round suivant quand tout est tombé ou tranché
-    const allOut = objects.every(obj => obj.y > canvas.height + 150 || obj.sliced);
-    if (gameActive && allOut && particles.length === 0) {
-        setTimeout(nextRound, 800);
-        objects = []; // Vide pour éviter de boucler
+    if (gameActive && roundInProgress) {
+        const allOutOrSliced = objects.every(obj => obj.y > canvas.height + 150 || obj.sliced);
+        if (allOutOrSliced) {
+            roundInProgress = false;
+            setTimeout(() => {
+                if(gameActive) nextRound();
+            }, 1000);
+        }
     }
 
     requestAnimationFrame(animate);
@@ -235,6 +235,11 @@ startMsg.addEventListener('click', () => {
     gameActive = true;
     nextRound();
     animate();
+});
+
+window.addEventListener('resize', () => {
+    canvas.width = window.innerWidth;
+    canvas.height = window.innerHeight;
 });
 </script>
 </body>
