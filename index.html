@@ -5,7 +5,8 @@
     <title>Food Ninja CE1 - English Challenge</title>
     <style>
         body { margin: 0; overflow: hidden; background: #2c3e50; font-family: 'Comic Sans MS', 'Arial', sans-serif; user-select: none; }
-        canvas { display: block; cursor: crosshair; }
+        /* touch-action: none empêche le défilement de la page sur tablette quand on glisse le doigt */
+        canvas { display: block; cursor: crosshair; touch-action: none; }
         
         #ui { position: absolute; top: 20px; left: 20px; color: white; font-size: 24px; pointer-events: none; text-shadow: 2px 2px 4px rgba(0,0,0,0.5); }
         
@@ -78,6 +79,7 @@ let currentTarget = "";
 let objects = [];
 let particles = [];
 let mousePath = [];
+let isSlicing = false; // Permet de savoir si le bouton/doigt est appuyé
 const images = {};
 let gameActive = false;
 let roundInProgress = false;
@@ -104,16 +106,27 @@ foodItems.forEach(item => {
 });
 
 class Food {
-    constructor(itemData) {
+    constructor(itemData, index, totalLanes) {
         this.name = itemData.name;
         this.img = images[itemData.name];
-        this.radius = 65;
-        this.x = Math.random() * (canvas.width - 200) + 100;
-        this.y = canvas.height + 100;
-        this.vx = (this.x < canvas.width/2 ? 1 : -1) * (Math.random() * 2 + 1);
-        // vy réglé pour monter haut mais pas trop vite
-        this.vy = -(Math.random() * 2 + 15); 
+        
+        // Taille réactive (plus gros sur téléphone)
+        this.radius = Math.max(45, Math.min(85, canvas.width / 10)); 
+        
+        // Division en "couloirs" pour éviter la superposition
+        const laneWidth = canvas.width / totalLanes;
+        this.x = (index * laneWidth) + (laneWidth / 2) + (Math.random() * 20 - 10);
+        this.y = canvas.height + this.radius + 10;
+        
+        // La vitesse verticale s'adapte à la hauteur de l'écran pour toujours monter bien haut
+        // On varie un peu la hauteur visée pour qu'elles ne soient pas toutes alignées
+        const targetHeight = canvas.height * (0.60 + Math.random() * 0.25); 
         this.gravity = 0.22;
+        this.vy = -Math.sqrt(2 * this.gravity * targetHeight);
+        
+        // Léger mouvement vers le centre
+        this.vx = (canvas.width / 2 - this.x) * 0.003; 
+        
         this.rotation = 0;
         this.rotationSpeed = (Math.random() - 0.5) * 0.1;
         this.sliced = false;
@@ -133,9 +146,10 @@ class Food {
 }
 
 class HalfFood {
-    constructor(x, y, img, side, rotation) {
+    constructor(x, y, img, side, rotation, radius) {
         this.x = x; this.y = y; this.img = img; this.side = side;
-        this.rotation = rotation; this.vx = side === 0 ? -4 : 4;
+        this.rotation = rotation; this.radius = radius;
+        this.vx = side === 0 ? -4 : 4;
         this.vy = -3; this.gravity = 0.4; this.opacity = 1;
     }
     update() { this.x += this.vx; this.y += this.vy; this.vy += this.gravity; this.opacity -= 0.02; }
@@ -145,10 +159,10 @@ class HalfFood {
         ctx.translate(this.x, this.y);
         ctx.rotate(this.rotation);
         ctx.beginPath();
-        if(this.side === 0) ctx.rect(-150, -150, 150, 300);
-        else ctx.rect(0, -150, 150, 300);
+        if(this.side === 0) ctx.rect(-this.radius*2, -this.radius*2, this.radius*2, this.radius*4);
+        else ctx.rect(0, -this.radius*2, this.radius*2, this.radius*4);
         ctx.clip();
-        ctx.drawImage(this.img, -65, -65, 130, 130);
+        ctx.drawImage(this.img, -this.radius, -this.radius, this.radius*2, this.radius*2);
         ctx.restore();
     }
 }
@@ -182,17 +196,16 @@ function nextRound() {
     roundElement.innerText = currentRound;
     roundInProgress = true;
     
-    // Mélanger la liste pour choisir 4 éléments différents
     const shuffled = [...foodItems].sort(() => Math.random() - 0.5);
     const selection = shuffled.slice(0, 4);
     
-    // La cible est l'un des 4 sélectionnés
     const targetItem = selection[Math.floor(Math.random() * 4)];
     currentTarget = targetItem.name;
     
     speak(currentTarget);
 
-    objects = selection.map(item => new Food(item));
+    // On crée les objets en leur passant leur index pour les placer dans les "couloirs"
+    objects = selection.map((item, index) => new Food(item, index, 4));
 }
 
 function showFinalScreen() {
@@ -245,8 +258,8 @@ function checkSlice(x, y) {
             if (Math.hypot(obj.x - x, obj.y - y) < obj.radius) {
                 obj.sliced = true;
                 playSwooshSound();
-                particles.push(new HalfFood(obj.x, obj.y, obj.img, 0, obj.rotation));
-                particles.push(new HalfFood(obj.x, obj.y, obj.img, 1, obj.rotation));
+                particles.push(new HalfFood(obj.x, obj.y, obj.img, 0, obj.rotation, obj.radius));
+                particles.push(new HalfFood(obj.x, obj.y, obj.img, 1, obj.rotation, obj.radius));
                 if (obj.name === currentTarget) {
                     score += 10;
                     scoreElement.innerText = score;
@@ -259,8 +272,12 @@ function checkSlice(x, y) {
 function animate() {
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     
-    if (mousePath.length > 1) {
-        ctx.strokeStyle = "rgba(255, 255, 255, 0.8)"; ctx.lineWidth = 8; ctx.lineCap = "round"; ctx.beginPath();
+    // Affichage de la ligne de coupe
+    if (isSlicing && mousePath.length > 1) {
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.8)"; 
+        ctx.lineWidth = 8; 
+        ctx.lineCap = "round"; 
+        ctx.beginPath();
         ctx.moveTo(mousePath[0].x, mousePath[0].y);
         for(let i=1; i<mousePath.length; i++) ctx.lineTo(mousePath[i].x, mousePath[i].y);
         ctx.stroke();
@@ -286,22 +303,53 @@ function animate() {
     requestAnimationFrame(animate);
 }
 
-canvas.addEventListener('mousemove', (e) => {
-    mousePath.push({x: e.clientX, y: e.clientY});
-    if (mousePath.length > 8) mousePath.shift();
-    checkSlice(e.clientX, e.clientY);
-});
+// === GESTION DES CONTRÔLES (Clic + Tactile) ===
 
-canvas.addEventListener('touchmove', (e) => {
-    const touch = e.touches[0];
-    mousePath.push({x: touch.clientX, y: touch.clientY});
+function startSlice(x, y) {
+    isSlicing = true;
+    mousePath = [{x: x, y: y}]; // Réinitialise le trait
+}
+
+function moveSlice(x, y) {
+    if (!isSlicing) return;
+    mousePath.push({x: x, y: y});
     if (mousePath.length > 8) mousePath.shift();
-    checkSlice(touch.clientX, touch.clientY);
-    e.preventDefault();
+    checkSlice(x, y);
+}
+
+function endSlice() {
+    isSlicing = false;
+    mousePath = []; // Efface le trait quand on lève le doigt/souris
+}
+
+// Ordinateur (Souris)
+canvas.addEventListener('mousedown', (e) => startSlice(e.clientX, e.clientY));
+canvas.addEventListener('mousemove', (e) => moveSlice(e.clientX, e.clientY));
+canvas.addEventListener('mouseup', endSlice);
+canvas.addEventListener('mouseleave', endSlice);
+
+// Tablettes & Smartphones (Tactile)
+canvas.addEventListener('touchstart', (e) => {
+    const touch = e.touches[0];
+    startSlice(touch.clientX, touch.clientY);
 }, {passive: false});
 
-window.addEventListener('resize', () => { canvas.width = window.innerWidth; canvas.height = window.innerHeight; });
+canvas.addEventListener('touchmove', (e) => {
+    if(gameActive) e.preventDefault(); // Empêche de scroller l'écran par erreur
+    const touch = e.touches[0];
+    moveSlice(touch.clientX, touch.clientY);
+}, {passive: false});
+
+canvas.addEventListener('touchend', endSlice);
+canvas.addEventListener('touchcancel', endSlice);
+
+// Adaptation au redimensionnement
+window.addEventListener('resize', () => { 
+    canvas.width = window.innerWidth; 
+    canvas.height = window.innerHeight; 
+});
 
 </script>
 </body>
 </html>
+
