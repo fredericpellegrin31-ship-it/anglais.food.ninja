@@ -21,13 +21,39 @@
         
         #ui { 
             position: absolute; 
-            top: 20px; 
+            top: 10px; 
             width: 100%; 
             display: flex;
-            justify-content: center;
-            gap: 20px;
+            flex-direction: column;
+            align-items: center;
+            gap: 10px;
             pointer-events: none; 
             z-index: 5;
+        }
+
+        /* Barre de temps */
+        #timer-container {
+            width: 80%;
+            max-width: 400px;
+            height: 15px;
+            background: rgba(255, 255, 255, 0.3);
+            border-radius: 10px;
+            overflow: hidden;
+            border: 2px solid white;
+        }
+        #timer-bar {
+            width: 100%;
+            height: 100%;
+            background: #2ecc71;
+            transition: width 0.1s linear;
+        }
+
+        #score-display {
+            color: white;
+            font-size: 24px;
+            font-weight: bold;
+            text-shadow: 2px 2px 4px rgba(0,0,0,0.5);
+            display: none;
         }
 
         .btn-repeat {
@@ -37,7 +63,7 @@
             padding: 10px 20px;
             border-radius: 50%;
             cursor: pointer;
-            font-size: 30px;
+            font-size: 24px;
             box-shadow: 0 4px 0 #d35400;
         }
         .btn-repeat:active { transform: translateY(2px); box-shadow: 0 2px 0 #d35400; }
@@ -46,31 +72,36 @@
             position: absolute; top: 0; left: 0; width: 100%; height: 100%; 
             display: flex; flex-direction: column; align-items: center; justify-content: center;
             background: linear-gradient(135deg, #3498db, #8e44ad); z-index: 10; color: white; text-align: center;
+            padding: 20px; box-sizing: border-box;
         }
 
         #win-overlay { 
             position: absolute; top: 0; left: 0; width: 100%; height: 100%; 
             display: none; flex-direction: column; align-items: center; justify-content: center;
             background: transparent; z-index: 10; pointer-events: none;
+            padding: 20px; box-sizing: border-box;
         }
 
         .btn-play {
-            background: #2ecc71; color: white; border: none; padding: 20px 50px;
-            font-size: 28px; border-radius: 15px; cursor: pointer; box-shadow: 0 6px 10px rgba(0,0,0,0.3);
+            background: #2ecc71; color: white; border: none; padding: 15px 40px;
+            font-size: 24px; border-radius: 15px; cursor: pointer; box-shadow: 0 6px 10px rgba(0,0,0,0.3);
             transition: transform 0.2s;
             pointer-events: auto;
-            margin-top: 50px;
+            margin-top: 20px;
         }
         .btn-play:active { transform: scale(0.95); }
 
-        h1 { font-size: 60px; margin-bottom: 10px; text-shadow: 3px 3px 6px rgba(0,0,0,0.5); }
-        p { font-size: 24px; margin: 10px 40px 40px 40px; }
+        h1 { font-size: clamp(30px, 8vw, 60px); margin-bottom: 10px; text-shadow: 3px 3px 6px rgba(0,0,0,0.5); }
+        p { font-size: clamp(16px, 4vw, 24px); margin: 10px 0 20px 0; }
     </style>
 </head>
 <body>
 
     <div id="ui">
-        <!-- Plus de texte, juste un bouton pour réécouter -->
+        <div id="timer-container">
+            <div id="timer-bar"></div>
+        </div>
+        <div id="score-display">Score: 0</div>
         <button class="btn-repeat" id="repeatBtn" title="Écouter à nouveau" style="display:none;" onclick="speakTarget()">🔊</button>
     </div>
 
@@ -78,7 +109,7 @@
 
     <div id="start-overlay">
         <h1>Food Ninja CE1</h1>
-        <p>Écoute le mot et ne découpe <b>QUE</b> l'aliment demandé !</p>
+        <p>Écoute le mot et ne découpe <b>QUE</b> l'aliment demandé !<br>Fais le plus grand score possible en 1:30 !</p>
         <button class="btn-play" onclick="startGame()">JOUER</button>
     </div>
 
@@ -90,6 +121,8 @@
         const canvas = document.getElementById('gameCanvas');
         const ctx = canvas.getContext('2d');
         const repeatBtn = document.getElementById('repeatBtn');
+        const timerBar = document.getElementById('timer-bar');
+        const scoreDisplay = document.getElementById('score-display');
         
         function resizeCanvas() {
             canvas.width = window.innerWidth;
@@ -118,7 +151,12 @@
 
         let gameState = 'start';
         let currentTarget = null;
-        let questionCount = 0;
+        let score = 0;
+        let timeLeft = 90; 
+        let totalDuration = 90;
+        let lastTime = 0;
+        let animationFrameId = null;
+        
         let objects = [];
         let feedbacks = [];
         let isRoundActive = false;
@@ -127,7 +165,6 @@
         let currentStrokeHits = [];
         let confettis = [];
 
-        // === AUDIO (TTS) ===
         function speakTarget() {
             if (!currentTarget) return;
             const utterance = new SpeechSynthesisUtterance(currentTarget.name);
@@ -170,11 +207,20 @@
             document.getElementById('start-overlay').style.display = 'none';
             document.getElementById('win-overlay').style.display = 'none';
             repeatBtn.style.display = 'block';
+            scoreDisplay.style.display = 'block';
             gameState = 'playing';
-            questionCount = 0;
+            score = 0;
+            scoreDisplay.textContent = "Score: 0";
+            timeLeft = totalDuration;
+            timerBar.style.width = "100%";
+            timerBar.style.background = "#2ecc71";
             feedbacks = [];
+            lastTime = performance.now();
             nextQuestion();
-            animate();
+            
+            // Empêcher les boucles d'animation multiples
+            if (animationFrameId) cancelAnimationFrame(animationFrameId);
+            animate(performance.now());
         }
 
         function resetGame() {
@@ -182,38 +228,31 @@
         }
 
         function nextQuestion() {
+            if (gameState !== 'playing') return;
             currentTarget = foods[Math.floor(Math.random() * foods.length)];
             isRoundActive = true;
-            speakTarget(); // Énonce le mot dès que la question change
+            speakTarget();
             spawnWave();
         }
 
         function spawnWave() {
             objects = [];
-            // 4 images au total (1 cible + 3 distracteurs)
             let itemsToSpawn = [currentTarget];
             let distractors = foods.filter(f => f.id !== currentTarget.id);
             distractors.sort(() => Math.random() - 0.5);
             itemsToSpawn.push(...distractors.slice(0, 3));
-            
             itemsToSpawn.sort(() => Math.random() - 0.5);
 
-            // Système de couloirs : divide width by 4
             let laneWidth = canvas.width / 4;
-            
             itemsToSpawn.forEach((item, i) => {
-                // Centre de chaque couloir
                 let startX = (laneWidth * i) + (laneWidth / 2);
-                
-                // Taille adaptative (max 15% de la largeur ou 15% de la hauteur)
                 let adaptiveRadius = Math.min(canvas.width * 0.08, canvas.height * 0.08);
-
                 objects.push({
                     img: loadedImages[item.id],
                     isTarget: item.id === currentTarget.id,
                     x: startX,
                     y: canvas.height + 100,
-                    vx: (Math.random() - 0.5) * (canvas.width * 0.002), // Légère déviation
+                    vx: (Math.random() - 0.5) * (canvas.width * 0.002),
                     vy: -(canvas.height * 0.018) - Math.random() * 5,
                     gravity: (canvas.height * 0.0003),
                     radius: adaptiveRadius,
@@ -260,13 +299,10 @@
                 let hit = currentStrokeHits[0];
                 if (hit.isTarget) {
                     showFeedback(hit.x, hit.y, "Super !", "#2ecc71");
-                    questionCount++;
+                    score++;
+                    scoreDisplay.textContent = `Score: ${score}`;
                     isRoundActive = false;
-                    if (questionCount >= 10) {
-                        setTimeout(() => triggerWin(), 1000);
-                    } else {
-                        setTimeout(() => nextQuestion(), 1000);
-                    }
+                    setTimeout(() => nextQuestion(), 800);
                 } else {
                     showFeedback(hit.x, hit.y, "Oups !", "#e74c3c");
                 }
@@ -285,6 +321,7 @@
         function triggerWin() {
             gameState = 'win';
             repeatBtn.style.display = 'none';
+            scoreDisplay.style.display = 'none';
             document.getElementById('win-overlay').style.display = 'flex';
             confettis = [];
             for(let i=0; i<150; i++) confettis.push(new Confetti());
@@ -305,25 +342,37 @@
             return distSq <= (r * r);
         }
 
-        function animate() {
+        function animate(now) {
             if (gameState === 'start') return;
-            requestAnimationFrame(animate);
+            animationFrameId = requestAnimationFrame(animate);
 
             ctx.clearRect(0, 0, canvas.width, canvas.height);
             
             if (gameState === 'playing') {
-                let allFallen = true;
+                // Gestion du Timer
+                let delta = (now - lastTime) / 1000;
+                lastTime = now;
+                if(delta > 0) timeLeft -= delta;
+                
+                let percent = (timeLeft / totalDuration) * 100;
+                timerBar.style.width = percent + "%";
+                if(percent < 20) timerBar.style.background = "#e74c3c";
+                else if(percent < 50) timerBar.style.background = "#f1c40f";
 
+                if(timeLeft <= 0) {
+                    timeLeft = 0;
+                    triggerWin();
+                    return;
+                }
+
+                let allFallen = true;
                 objects.forEach(obj => {
                     obj.x += obj.vx;
                     obj.y += obj.vy;
                     obj.vy += obj.gravity;
                     obj.angle += obj.vAngle;
-
-                    // Sécurité : garde les objets dans l'écran horizontalement
                     if (obj.x < obj.radius) obj.vx = Math.abs(obj.vx);
                     if (obj.x > canvas.width - obj.radius) obj.vx = -Math.abs(obj.vx);
-
                     if (obj.y < canvas.height + 150) allFallen = false;
                     drawFruit(obj);
                 });
@@ -350,7 +399,7 @@
                     fb.alpha -= 0.02;
                     ctx.globalAlpha = Math.min(1, Math.max(0, fb.alpha));
                     ctx.fillStyle = fb.color;
-                    ctx.font = "bold 40px 'Comic Sans MS'";
+                    ctx.font = `bold ${Math.max(24, canvas.width * 0.05)}px 'Comic Sans MS'`;
                     ctx.textAlign = "center";
                     ctx.fillText(fb.text, fb.x, fb.y);
                     ctx.globalAlpha = 1;
@@ -358,16 +407,32 @@
                 }
             } 
             else if (gameState === 'win') {
-                ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
+                ctx.fillStyle = 'rgba(0, 0, 0, 0.8)';
                 ctx.fillRect(0, 0, canvas.width, canvas.height);
+                
                 ctx.fillStyle = 'white';
-                ctx.font = "bold 50px 'Comic Sans MS'";
                 ctx.textAlign = "center";
-                ctx.fillText("Bravo ! Challenge réussi !", canvas.width/2, canvas.height/2 - 50);
-                confettis.forEach(c => {
-                    c.update();
-                    c.draw(ctx);
-                });
+                
+                // Score final
+                ctx.font = `bold ${Math.max(30, canvas.width * 0.08)}px 'Comic Sans MS'`;
+                ctx.fillText(`Ton score : ${score}`, canvas.width/2, canvas.height/2 - 20);
+
+                // Récompense si > 15
+                if (score >= 15) {
+                    ctx.font = `${Math.max(60, canvas.width * 0.15)}px serif`;
+                    ctx.fillText("🏆", canvas.width/2, canvas.height/2 - 120);
+                    ctx.font = `bold ${Math.max(20, canvas.width * 0.04)}px 'Comic Sans MS'`;
+                    ctx.fillStyle = "#f1c40f";
+                    ctx.fillText("CHAMPION !", canvas.width/2, canvas.height/2 - 80);
+                    
+                    confettis.forEach(c => {
+                        c.update();
+                        c.draw(ctx);
+                    });
+                } else {
+                    ctx.font = `bold ${Math.max(20, canvas.width * 0.04)}px 'Comic Sans MS'`;
+                    ctx.fillText("Bien joué ! Essaie de battre ton record !", canvas.width/2, canvas.height/2 + 30);
+                }
             }
         }
 
