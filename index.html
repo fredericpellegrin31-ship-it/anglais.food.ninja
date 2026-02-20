@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>Food Ninja CE1 - English Challenge</title>
+    <title>Food Ninja CE1 - English Audio Challenge</title>
     <style>
         body { 
             margin: 0; 
@@ -13,7 +13,6 @@
             user-select: none; 
             -webkit-user-select: none;
         }
-        /* Empêche le défilement de la page sur tablette quand on glisse le doigt */
         canvas { 
             display: block; 
             cursor: crosshair; 
@@ -24,15 +23,25 @@
             position: absolute; 
             top: 20px; 
             width: 100%; 
-            text-align: center; 
-            color: white; 
-            font-size: 36px; 
+            display: flex;
+            justify-content: center;
+            gap: 20px;
             pointer-events: none; 
-            text-shadow: 2px 2px 4px rgba(0,0,0,0.8); 
             z-index: 5;
         }
+
+        .btn-repeat {
+            pointer-events: auto;
+            background: #f1c40f;
+            border: none;
+            padding: 10px 20px;
+            border-radius: 50%;
+            cursor: pointer;
+            font-size: 30px;
+            box-shadow: 0 4px 0 #d35400;
+        }
+        .btn-repeat:active { transform: translateY(2px); box-shadow: 0 2px 0 #d35400; }
         
-        /* Les overlays HTML n'ont plus de fond opaque pour ne pas cacher le canvas en dessous */
         #start-overlay { 
             position: absolute; top: 0; left: 0; width: 100%; height: 100%; 
             display: flex; flex-direction: column; align-items: center; justify-content: center;
@@ -49,36 +58,38 @@
             background: #2ecc71; color: white; border: none; padding: 20px 50px;
             font-size: 28px; border-radius: 15px; cursor: pointer; box-shadow: 0 6px 10px rgba(0,0,0,0.3);
             transition: transform 0.2s;
-            pointer-events: auto; /* Permet de cliquer à travers l'overlay transparent */
-            margin-top: 150px;
+            pointer-events: auto;
+            margin-top: 50px;
         }
         .btn-play:active { transform: scale(0.95); }
 
         h1 { font-size: 60px; margin-bottom: 10px; text-shadow: 3px 3px 6px rgba(0,0,0,0.5); }
-        p { font-size: 24px; margin-bottom: 40px; }
+        p { font-size: 24px; margin: 10px 40px 40px 40px; }
     </style>
 </head>
 <body>
 
-    <!-- Interface : Uniquement la consigne, plus de score -->
-    <div id="ui">Coupe : <span id="targetWord" style="color: #f1c40f;"></span></div>
+    <div id="ui">
+        <!-- Plus de texte, juste un bouton pour réécouter -->
+        <button class="btn-repeat" id="repeatBtn" title="Écouter à nouveau" style="display:none;" onclick="speakTarget()">🔊</button>
+    </div>
 
     <canvas id="gameCanvas"></canvas>
 
     <div id="start-overlay">
         <h1>Food Ninja CE1</h1>
-        <p>Ne découpe <b>QUE</b> l'aliment demandé en anglais !</p>
+        <p>Écoute le mot et ne découpe <b>QUE</b> l'aliment demandé !</p>
         <button class="btn-play" onclick="startGame()">JOUER</button>
     </div>
 
     <div id="win-overlay">
-        <!-- Le texte de victoire sera dessiné sur le canvas, ici juste le bouton -->
         <button class="btn-play" onclick="resetGame()">REJOUER</button>
     </div>
 
     <script>
         const canvas = document.getElementById('gameCanvas');
         const ctx = canvas.getContext('2d');
+        const repeatBtn = document.getElementById('repeatBtn');
         
         function resizeCanvas() {
             canvas.width = window.innerWidth;
@@ -87,7 +98,6 @@
         window.addEventListener('resize', resizeCanvas);
         resizeCanvas();
 
-        // === DONNÉES DU JEU ===
         const foods = [
             { id: 'chicken', name: 'Chicken', src: 'chicken.png' },
             { id: 'fish', name: 'Fish', src: 'fish.png' },
@@ -106,23 +116,25 @@
             loadedImages[food.id] = img;
         });
 
-        // Variables d'état
-        let gameState = 'start'; // start, playing, win
+        let gameState = 'start';
         let currentTarget = null;
         let questionCount = 0;
         let objects = [];
         let feedbacks = [];
-        let isRoundActive = false; // Bloque la découpe pendant les transitions
-
-        // Variables de découpe
+        let isRoundActive = false;
         let isSlicing = false;
         let mousePath = [];
-        let currentStrokeHits = []; // Enregistre toutes les images touchées en un seul mouvement
-
-        // Variables pour les confettis
+        let currentStrokeHits = [];
         let confettis = [];
 
-        // === CLASSES & OBJETS ===
+        // === AUDIO (TTS) ===
+        function speakTarget() {
+            if (!currentTarget) return;
+            const utterance = new SpeechSynthesisUtterance(currentTarget.name);
+            utterance.lang = 'en-US';
+            utterance.rate = 0.9;
+            window.speechSynthesis.speak(utterance);
+        }
 
         class Confetti {
             constructor() {
@@ -154,11 +166,10 @@
             }
         }
 
-        // === LOGIQUE DE DÉROULEMENT DU JEU ===
-
         function startGame() {
             document.getElementById('start-overlay').style.display = 'none';
             document.getElementById('win-overlay').style.display = 'none';
+            repeatBtn.style.display = 'block';
             gameState = 'playing';
             questionCount = 0;
             feedbacks = [];
@@ -171,36 +182,41 @@
         }
 
         function nextQuestion() {
-            // Choix aléatoire de la cible
             currentTarget = foods[Math.floor(Math.random() * foods.length)];
-            document.getElementById('targetWord').innerText = currentTarget.name;
             isRoundActive = true;
+            speakTarget(); // Énonce le mot dès que la question change
             spawnWave();
         }
 
         function spawnWave() {
             objects = [];
+            // 4 images au total (1 cible + 3 distracteurs)
             let itemsToSpawn = [currentTarget];
+            let distractors = foods.filter(f => f.id !== currentTarget.id);
+            distractors.sort(() => Math.random() - 0.5);
+            itemsToSpawn.push(...distractors.slice(0, 3));
             
-            // Ajout de 2 distracteurs aléatoires
-            let availableDistractors = foods.filter(f => f.id !== currentTarget.id);
-            availableDistractors.sort(() => Math.random() - 0.5);
-            itemsToSpawn.push(availableDistractors[0], availableDistractors[1]);
-            
-            // Mélange de l'ordre d'apparition
             itemsToSpawn.sort(() => Math.random() - 0.5);
 
-            let spacing = canvas.width / (itemsToSpawn.length + 1);
+            // Système de couloirs : divide width by 4
+            let laneWidth = canvas.width / 4;
+            
             itemsToSpawn.forEach((item, i) => {
+                // Centre de chaque couloir
+                let startX = (laneWidth * i) + (laneWidth / 2);
+                
+                // Taille adaptative (max 15% de la largeur ou 15% de la hauteur)
+                let adaptiveRadius = Math.min(canvas.width * 0.08, canvas.height * 0.08);
+
                 objects.push({
                     img: loadedImages[item.id],
                     isTarget: item.id === currentTarget.id,
-                    x: spacing * (i + 1),
-                    y: canvas.height + 50,
-                    vx: (Math.random() - 0.5) * 3,
-                    vy: -14 - Math.random() * 4, // Puissance de lancement vers le haut
-                    gravity: 0.15 + (Math.random() * 0.05),
-                    radius: 50 + (canvas.width > 600 ? 20 : 0), // Plus grand sur écran large
+                    x: startX,
+                    y: canvas.height + 100,
+                    vx: (Math.random() - 0.5) * (canvas.width * 0.002), // Légère déviation
+                    vy: -(canvas.height * 0.018) - Math.random() * 5,
+                    gravity: (canvas.height * 0.0003),
+                    radius: adaptiveRadius,
                     angle: Math.random() * Math.PI * 2,
                     vAngle: (Math.random() - 0.5) * 0.1,
                     isSliced: false,
@@ -209,28 +225,24 @@
             });
         }
 
-        // === LOGIQUE DE COUPE (NOUVEAU SYSTÈME) ===
-
         function startSlice(x, y) {
             isSlicing = true;
             mousePath = [{x: x, y: y}];
-            currentStrokeHits = []; // Réinitialise les objets touchés pour ce nouveau mouvement
+            currentStrokeHits = [];
         }
 
         function moveSlice(x, y) {
             if (!isSlicing || gameState !== 'playing') return;
-            
             let prev = mousePath[mousePath.length - 1];
             mousePath.push({x: x, y: y});
             if (mousePath.length > 8) mousePath.shift();
 
-            if (!isRoundActive) return; // Si la manche est finie en attente de la suivante
+            if (!isRoundActive) return;
 
-            // Vérifier collision
             objects.forEach(obj => {
                 if (!obj.isSliced && lineIntersectsCircle(prev.x, prev.y, x, y, obj.x, obj.y, obj.radius)) {
-                    obj.isSliced = true; // Découpe visuelle immédiate
-                    currentStrokeHits.push(obj); // Enregistre dans l'historique de ce mouvement
+                    obj.isSliced = true;
+                    currentStrokeHits.push(obj);
                 }
             });
         }
@@ -238,54 +250,45 @@
         function endSlice() {
             isSlicing = false;
             mousePath = [];
-
-            // Évaluation du mouvement global quand on lève le doigt/la souris
             if (currentStrokeHits.length > 0 && isRoundActive) {
                 evaluateStroke();
             }
         }
 
         function evaluateStroke() {
-            // N'accorde le point que si UNE SEULE image a été touchée dans le mouvement
             if (currentStrokeHits.length === 1) {
                 let hit = currentStrokeHits[0];
                 if (hit.isTarget) {
-                    // SUCCÈS
                     showFeedback(hit.x, hit.y, "Super !", "#2ecc71");
                     questionCount++;
-                    isRoundActive = false; // Verrouille le reste de la manche
-
+                    isRoundActive = false;
                     if (questionCount >= 10) {
                         setTimeout(() => triggerWin(), 1000);
                     } else {
                         setTimeout(() => nextQuestion(), 1000);
                     }
                 } else {
-                    // MAUVAISE IMAGE UNIQUE
-                    showFeedback(hit.x, hit.y, "Oups ! Mauvais aliment", "#e74c3c");
+                    showFeedback(hit.x, hit.y, "Oups !", "#e74c3c");
                 }
             } else {
-                // PLUSIEURS IMAGES COUPÉES (Sanction/Avertissement, aucun point)
-                let midX = currentStrokeHits[0].x; // Position du premier touché pour l'affichage
+                let midX = currentStrokeHits[0].x;
                 let midY = currentStrokeHits[0].y;
-                showFeedback(midX, midY, "Attention : une seule image !", "#f39c12");
+                showFeedback(midX, midY, "Une seule à la fois !", "#f39c12");
             }
-            
-            currentStrokeHits = []; // Réinitialise après évaluation
+            currentStrokeHits = [];
         }
 
         function showFeedback(x, y, text, color) {
-            feedbacks.push({ x: x, y: y, text: text, color: color, alpha: 1.5 }); // Alpha > 1 pour rester opaque un peu plus longtemps
+            feedbacks.push({ x: x, y: y, text: text, color: color, alpha: 1.5 });
         }
 
         function triggerWin() {
             gameState = 'win';
+            repeatBtn.style.display = 'none';
             document.getElementById('win-overlay').style.display = 'flex';
             confettis = [];
             for(let i=0; i<150; i++) confettis.push(new Confetti());
         }
-
-        // === UTILITAIRES MATHÉMATIQUES ===
 
         function lineIntersectsCircle(x1, y1, x2, y2, cx, cy, r) {
             let dx = x2 - x1;
@@ -302,85 +305,65 @@
             return distSq <= (r * r);
         }
 
-        // === BOUCLE D'ANIMATION (AFFICHAGE) ===
-
         function animate() {
-            if (gameState === 'start') return; // Ne pas animer si on n'a pas commencé
+            if (gameState === 'start') return;
             requestAnimationFrame(animate);
 
-            // Effacer le canvas (Fond)
             ctx.clearRect(0, 0, canvas.width, canvas.height);
             
-            // Si on joue
             if (gameState === 'playing') {
                 let allFallen = true;
 
-                // Dessiner et mettre à jour les objets
                 objects.forEach(obj => {
                     obj.x += obj.vx;
                     obj.y += obj.vy;
                     obj.vy += obj.gravity;
                     obj.angle += obj.vAngle;
 
-                    if (obj.y < canvas.height + 100) allFallen = false;
+                    // Sécurité : garde les objets dans l'écran horizontalement
+                    if (obj.x < obj.radius) obj.vx = Math.abs(obj.vx);
+                    if (obj.x > canvas.width - obj.radius) obj.vx = -Math.abs(obj.vx);
 
+                    if (obj.y < canvas.height + 150) allFallen = false;
                     drawFruit(obj);
                 });
 
-                // Si tout est tombé en bas de l'écran et qu'on n'a pas gagné la manche
                 if (allFallen && isRoundActive && objects.length > 0) {
-                    spawnWave(); // On relance les mêmes aliments pour réessayer
+                    spawnWave();
                 }
 
-                // Dessiner la trace du sabre
                 if (isSlicing && mousePath.length > 1) {
                     ctx.beginPath();
                     ctx.moveTo(mousePath[0].x, mousePath[0].y);
                     for (let i = 1; i < mousePath.length; i++) {
                         ctx.lineTo(mousePath[i].x, mousePath[i].y);
                     }
-                    ctx.strokeStyle = 'rgba(236, 240, 241, 0.8)';
-                    ctx.lineWidth = 10;
+                    ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)';
+                    ctx.lineWidth = 8;
                     ctx.lineCap = 'round';
-                    ctx.lineJoin = 'round';
                     ctx.stroke();
                 }
 
-                // Dessiner les feedbacks flottants
                 for (let i = feedbacks.length - 1; i >= 0; i--) {
                     let fb = feedbacks[i];
                     fb.y -= 2;
                     fb.alpha -= 0.02;
-                    
                     ctx.globalAlpha = Math.min(1, Math.max(0, fb.alpha));
                     ctx.fillStyle = fb.color;
-                    ctx.font = "bold 35px 'Comic Sans MS'";
+                    ctx.font = "bold 40px 'Comic Sans MS'";
                     ctx.textAlign = "center";
-                    ctx.shadowColor = "black";
-                    ctx.shadowBlur = 4;
                     ctx.fillText(fb.text, fb.x, fb.y);
                     ctx.globalAlpha = 1;
-                    ctx.shadowBlur = 0; // reset
-                    
                     if (fb.alpha <= 0) feedbacks.splice(i, 1);
                 }
             } 
-            // Si on a gagné (Écran de victoire sur le canvas)
             else if (gameState === 'win') {
-                // 1. Fond noir semi-transparent dessiné EN PREMIER
                 ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
                 ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-                // 2. Texte de victoire
                 ctx.fillStyle = 'white';
-                ctx.font = "bold 60px 'Comic Sans MS'";
+                ctx.font = "bold 50px 'Comic Sans MS'";
                 ctx.textAlign = "center";
-                ctx.shadowColor = "black";
-                ctx.shadowBlur = 10;
-                ctx.fillText("Bravo ! Tu as réussi !", canvas.width/2, canvas.height/2 - 50);
-                ctx.shadowBlur = 0; // reset
-
-                // 3. Confettis dessinés EN DERNIER (par-dessus le fond noir)
+                ctx.fillText("Bravo ! Challenge réussi !", canvas.width/2, canvas.height/2 - 50);
                 confettis.forEach(c => {
                     c.update();
                     c.draw(ctx);
@@ -388,40 +371,27 @@
             }
         }
 
-        // Fonction pour dessiner les fruits (entiers ou coupés en deux)
         function drawFruit(obj) {
             ctx.save();
             if (obj.isSliced) {
-                obj.splitDist += 3; // Écarte les moitiés
-                
-                // Moitié gauche
+                obj.splitDist += 5;
                 ctx.save();
                 ctx.translate(obj.x - obj.splitDist, obj.y);
                 ctx.rotate(obj.angle - 0.2);
-                if (obj.img && obj.img.complete) {
-                    ctx.drawImage(obj.img, 0, 0, obj.img.width/2, obj.img.height, -obj.radius, -obj.radius, obj.radius, obj.radius*2);
-                }
+                if (obj.img.complete) ctx.drawImage(obj.img, 0, 0, obj.img.width/2, obj.img.height, -obj.radius, -obj.radius, obj.radius, obj.radius*2);
                 ctx.restore();
-
-                // Moitié droite
                 ctx.save();
                 ctx.translate(obj.x + obj.splitDist, obj.y);
                 ctx.rotate(obj.angle + 0.2);
-                if (obj.img && obj.img.complete) {
-                    ctx.drawImage(obj.img, obj.img.width/2, 0, obj.img.width/2, obj.img.height, 0, -obj.radius, obj.radius, obj.radius*2);
-                }
+                if (obj.img.complete) ctx.drawImage(obj.img, obj.img.width/2, 0, obj.img.width/2, obj.img.height, 0, -obj.radius, obj.radius, obj.radius*2);
                 ctx.restore();
             } else {
                 ctx.translate(obj.x, obj.y);
                 ctx.rotate(obj.angle);
-                if (obj.img && obj.img.complete) {
-                    ctx.drawImage(obj.img, -obj.radius, -obj.radius, obj.radius*2, obj.radius*2);
-                }
+                if (obj.img.complete) ctx.drawImage(obj.img, -obj.radius, -obj.radius, obj.radius*2, obj.radius*2);
             }
             ctx.restore();
         }
-
-        // === GESTION DES CONTRÔLES (Clic + Tactile) ===
 
         canvas.addEventListener('mousedown', (e) => startSlice(e.clientX, e.clientY));
         canvas.addEventListener('mousemove', (e) => moveSlice(e.clientX, e.clientY));
@@ -434,16 +404,12 @@
         }, {passive: false});
 
         canvas.addEventListener('touchmove', (e) => {
-            if(gameState === 'playing') e.preventDefault(); // Empêche de scroller l'écran
+            if(gameState === 'playing') e.preventDefault();
             const touch = e.touches[0];
             moveSlice(touch.clientX, touch.clientY);
         }, {passive: false});
 
         canvas.addEventListener('touchend', endSlice);
-        canvas.addEventListener('touchcancel', endSlice);
-
     </script>
 </body>
 </html>
-
-
